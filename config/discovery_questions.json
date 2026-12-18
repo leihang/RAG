@@ -1,0 +1,105 @@
+{
+  "description": "发现层示例问种子。title_keywords 与可见文档标题子串匹配后才下发（过 ACL）。2026-12-12 按检索探针收敛：去掉易拒答/发文件口令，纠错别字。",
+  "questions": [
+    {
+      "question": "有限空间作业前需要办理什么手续？",
+      "title_keywords": ["有限空间"]
+    },
+    {
+      "question": "有限空间作业票由谁审批",
+      "title_keywords": ["有限空间"]
+    },
+    {
+      "question": "有限空间作业监护人有哪些职责",
+      "title_keywords": ["有限空间"]
+    },
+    {
+      "question": "配电房设备日常巡检的频率和时间是怎么规定的？",
+      "title_keywords": ["配电"]
+    },
+    {
+      "question": "配电房当前运行容量是多少？",
+      "title_keywords": ["配电房", "运行容量"]
+    },
+    {
+      "question": "停电事故发生后，中控室和工程部应按什么流程处理？",
+      "title_keywords": ["停电"]
+    },
+    {
+      "question": "跑水突发事件发生后，工程现场处置人员首先应该做什么？",
+      "title_keywords": ["跑水"]
+    },
+    {
+      "question": "真空锅炉相比普通锅炉有哪些优势？",
+      "title_keywords": ["真空锅炉", "锅炉"]
+    },
+    {
+      "question": "锅炉是什么牌子和型号",
+      "title_keywords": ["锅炉"]
+    },
+    {
+      "question": "中央空调系统正常运行时冷凝器和蒸发器的压力范围是多少？",
+      "title_keywords": ["中央空调"]
+    },
+    {
+      "question": "熙物联APP怎么下载和登录",
+      "title_keywords": ["熙物联", "物联"]
+    },
+    {
+      "question": "示例物联APP怎么下载和登录",
+      "title_keywords": ["示例物联", "物联网"]
+    },
+    {
+      "question": "设备编号是怎么组成的",
+      "title_keywords": ["设备编号", "设备"]
+    },
+    {
+      "question": "交接班时设备运行状态和未完结工单需要交接哪些内容？",
+      "title_keywords": ["交接班"]
+    },
+    {
+      "question": "电梯维保时如何做好安全围挡和人员疏导？",
+      "title_keywords": ["电梯"]
+    },
+    {
+      "question": "电梯维护保养每台每月多少钱",
+      "title_keywords": ["电梯"]
+    },
+    {
+      "question": "高空作业前主管人员需要做哪些检查和准备工作？",
+      "title_keywords": ["高空", "登高"]
+    },
+    {
+      "question": "零散登高作业前需要办理哪些报备和审批手续？",
+      "title_keywords": ["登高", "零散"]
+    },
+    {
+      "question": "装饰拆除作业有哪些安全要求",
+      "title_keywords": ["装饰拆除"]
+    },
+    {
+      "question": "电力增容作业的验收要求是什么",
+      "title_keywords": ["电力增容"]
+    },
+    {
+      "question": "能耗数据波动超过多少需要进行分析排查和上报？",
+      "title_keywords": ["能耗"]
+    },
+    {
+      "question": "墙和顶棚石膏板基层的一般裂缝应该怎么修补？",
+      "title_keywords": ["维修", "石膏"]
+    },
+    {
+      "question": "中央空调循环水处理合同的工程总价是多少钱",
+      "title_keywords": ["中央空调", "循环水"]
+    },
+    {
+      "question": "空调保养合同的总价是多少",
+      "title_keywords": ["空调保养", "空调"]
+    },
+    {
+      "question": "开闭所有什么物联网设备",
+      "title_keywords": ["物联网", "开闭所", "熙物联"]
+    }
+  ]
+}

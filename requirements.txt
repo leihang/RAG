@@ -1,0 +1,75 @@
+# =============================================================================
+# EKBS 运行时依赖（**与 `deploy/requirements.txt` 保持同一版本口径**）
+# -----------------------------------------------------------------------------
+# 权威来源：`deploy/requirements.txt`（本文件是它在开发仓库根目录的镜像，
+#           只做了一处裁剪：MinerU 系重量级解析依赖默认不装，见文末说明）。
+# 安装：.venv/bin/pip install -r requirements.txt
+#       （本机 pypi.org 不可达，venv 内已配置清华镜像 .venv/pip.conf）
+#
+# 【Python 版本】⚠️ 文档内部矛盾（已在交付说明中标注，落地前需定）：
+#   · `01-实施步骤与本地部署.md` §3 正文：`brew install python@3.11`，称 MinerU 对 3.11 兼容性最好
+#   · `deploy/requirements.txt` 头部：Python ≥ 3.12
+#   本仓库按 **01 §3（权威配置来源）** 用 python3.11 建 venv；两者不可混用同一份 site-packages。
+#
+# 【Apple Silicon】只装 faiss-cpu（走 Accelerate）；**不要装 faiss-gpu**，不要混用 conda。
+# =============================================================================
+
+# ---- Web（HTTP 服务与校验）----
+fastapi==0.115.*
+uvicorn[standard]==0.32.*
+httpx==0.27.*
+pydantic>=2.12.3,<3
+pydantic-settings==2.5.2
+python-multipart==0.0.33
+pyjwt[crypto]==2.15.1
+
+# ---- 数据（SQLite / ORM / 调度）----
+sqlalchemy[asyncio]==2.0.36
+aiosqlite==0.20.0
+PyYAML==6.0.2
+apscheduler==3.10.4
+python-dotenv==1.2.4
+
+# ---- 检索（向量 + 全文 + 分词）----
+faiss-cpu==1.9.0
+numpy==2.1.3
+jieba==0.42.1
+rank-bm25==0.2.2
+tiktoken==0.8.0
+# tokenizers：只用于**本地 token 计数**（尺寸判定/指标/成本估算），不参与向量计算。
+# 2026-10-03 起**默认不再需要它**：计数口径默认走 `dashscope` SDK 自带的
+# `resources/qwen.tiktoken`（离线、随包、与 SDK 同版本；实测与 HF 词表计数逐条相同）。
+# 保留此依赖只是为了支持"固定到 HF 词表"这条可选路径（EKBS_TOKENIZER_PATH 指向 .json）；
+# 想精简依赖可以删掉它 —— 届时 .json 路径会告警并回退 tiktoken。
+# 词表文件不进仓库：部署后跑一次 `python -m ekbs.tools.fetch_tokenizer`，
+# 它会把 Qwen 的 tokenizer.json 下到 var/models/（探测顺序见 chunker.tokenizer_path）。
+# 取不到时 count_tokens 会回退到 tiktoken 并告警，/health/deps 的 token_counter 会显示口径。
+tokenizers==0.23.2
+
+# ---- 云端模型 SDK（出网，见 01 §11 白名单）----
+openai==1.54.4
+dashscope==1.20.14
+
+# ---- 解析：Office 轻量解析（MinerU 单独安装，见文末）----
+python-docx==1.1.2
+openpyxl==3.1.5
+python-pptx==1.0.2
+xlrd==2.0.2
+Pillow==13.0.0
+pyahocorasick==2.1.0
+
+# ---- 钉钉 ----
+dingtalk-stream==0.24.3
+
+# ---- 工具与日志 ----
+structlog==24.4.0
+tenacity==9.0.0
+
+# =============================================================================
+# 未纳入本文件的重依赖：MinerU
+#   mineru==2.1.10
+# 不纳入原因：① 首次运行要下载 2–3 GB 模型（01 §4）；② 它只在 `ekbs-worker` 解析路径上需要，
+# 在线问答链路不依赖。做真实文档入库前再执行：
+#     .venv/bin/pip install "mineru==2.1.10"
+# 对应实测项：00 §11 的 M1（MinerU 在 macOS 26 原生安装与解析速度）。
+# =============================================================================

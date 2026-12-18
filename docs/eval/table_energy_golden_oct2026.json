@@ -1,0 +1,21 @@
+{
+  "description": "熙街 2026年10月能耗分析.xlsx「用电分析」表 —— 从 var/trash/72/personal/86/ 语料实取，用于 EKBS vs Loader 对比。事实层：任一合理解析应保留的数；契约层：EKBS 序列化/日期/键值口径（pandas CSV 往往过不了）。",
+  "source_hint": "var/trash/72/personal/86/2026年10月能耗分析.xlsx",
+  "score_sheet": "用电分析",
+  "facts": [
+    {"id": "row_总电量", "contains": "总电量"},
+    {"id": "val_总电量_2026_10", "contains": "3378229"},
+    {"id": "val_总电量_2026_09", "contains": "4379405"},
+    {"id": "val_商铺电量", "contains": "2470524"},
+    {"id": "val_经营用电", "contains": "186726"},
+    {"id": "prose_同比_10_9", "contains_any": ["-10.94%", "-10.9%"]}
+  ],
+  "contract": [
+    {"id": "hdr_账期_非序列号", "contains": "2026-10", "not_contains": "46326"},
+    {"id": "kv_总电量_同比", "contains": "同比=-10.94%"},
+    {"id": "kv_总电量_环比", "contains": "环比=-22.86%"},
+    {"id": "no_列占位", "not_contains": "列2="},
+    {"id": "no_同比裸小数", "not_contains": "-0.109407817435179"},
+    {"id": "表头_相关表头", "contains": "相关表头:"}
+  ]
+}

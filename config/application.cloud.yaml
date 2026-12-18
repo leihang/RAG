@@ -1,0 +1,343 @@
+# =============================================================================
+# EKBS 云端联调配置（对应 01 §7 的 /opt/ekbs/etc/application.yaml）
+# -----------------------------------------------------------------------------
+# 用途：**接真实云端模型**的开发/联调配置 —— 与 application.dev.yaml 的唯一区别是
+#       模型 provider 由 mock 换成 dashscope（embed / rerank / LLM 三个都走真实 API，
+#       需要环境变量 DASHSCOPE_API_KEY；每次问答都真花 token）。
+#   ① 目录：与 application.dev.yaml **完全一致**（都指向仓库内 var/），
+#       不碰 /opt 与 /data（生产：/opt/ekbs/log、/data/ekbs、/data/ekbs/index/ekbs.db）
+#       —— 早先这里把 database.path 单独指到 var-cloud/index/，于是 DB 与 raw/parse/分片
+#       分居两棵树，环境边界说不清（清一次 var-cloud 就把"云端环境"弄坏了）。既然两个配置
+#       的差别只在 provider，数据目录就不该分叉。
+#   ② 模型：qwen3.7-text-embedding-flash@1024 + qwen3.7-text-rerank + qwen-flash；改写/扩写同 qwen-flash
+#       （2026-09-27 选型；rerank.min_score 2026-10-02 按 16 份真实语料重校为 0.65）
+#
+# 【密钥纪律】本文件是**非敏感**配置：任何 key / secret / token 都不得写在这里。
+#   ekbs/config.py 会做反向检查，发现密钥类键名即报错退出（04 §2.6）。
+#   云端 key 放 ~/.ekbs/secrets.env（权限 600），或开发机上用环境变量注入。
+# =============================================================================
+
+app:
+  name: ekbs
+  env: dev                 # 云端联调（真实模型，数据仍用合成语料）
+  timezone: Asia/Shanghai
+  log_dir: var/log               # 开发（生产 /opt/ekbs/log）
+  data_dir: var            # 开发（生产 /data/ekbs）
+
+server:
+  host: 127.0.0.1
+  port: 8000
+  # 必须为 1：权限缓存的进程内 L1 靠同进程同步失效（04 §1.5 / §7.2）
+  workers: 1
+
+database:
+  path: var/index/ekbs.db  # 开发（生产 /data/ekbs/index/ekbs.db）
+  wal: true
+
+# ---------- 检索链路参数（对应 00 §2.1；数值与生产一致，改的是 provider 不是参数）----------
+retrieval:
+  dense_top_k: 30
+  sparse_top_k: 30
+  rrf_k: 60
+  rerank:
+    enabled: true
+    provider: dashscope
+    model: qwen3.7-text-rerank
+    top_n: 20
+    keep: 5
+    # 实测校准（2026-09-27，alice 视角，demo 语料 2 文档 / 8 向量，qwen3.7-text-rerank）：
+    #   ① 语料内可答（年假天数/申请/打卡/补偿）      top 分 0.926 ~ 0.991
+    #   ② 域内但语料里没有答案（报销/绩效/合同/竞业/股权/财务报表） top 分 0.108 ~ 0.391
+    #   ③ 完全域外（天气/写诗/Python/高铁）           top 分 0.002 ~ 0.020
+    # 两段空隙：②③ 之间（0.020~0.108）、①② 之间（0.391~0.926）。
+    # 拒答只取决于 ① 与 ② 的分界，故取 ①② 空隙的几何中点 ~0.60：
+    # 高于 ② 上限 1.5 倍、低于 ① 下限 1.5 倍，两侧留等量余量。
+    # 01 §7 模板的 0.30 落在 ② 内部，会让「报销标准」「合同审批」等
+    # **语料里根本没有**的问题通过阈值，交给 LLM 去圆（实测 0.391/0.321 均 >0.30）。
+    # ⚠️ 上面那次是 demo 语料（2 文档），带宽偏乐观；**2026-10-02 已用 16 份真实语料重做**：
+    #   正例 28 题 top 分：min 0.583 / P10 0.774 / 中位 0.980
+    #   负例  8 题 top 分：min 0.273 / 中位 0.326 / **max 0.608**
+    #   两带**重叠**（负例最高 > 正例最低）→ 单一阈值不存在干净分界。逐阈值实测：
+    #     0.60（原值）→ 误拒正例 1、**漏放负例 1**（「消防演练多长时间组织一次」0.608 被拿来作答）
+    #     0.62 / 0.65  → 误拒正例 1、**漏放负例 0**   ← 严格更优
+    #     0.70 / 0.75  → 误拒正例 2、漏放负例 0
+    #   故取 **0.65**：止住那条误答，且不增加误拒。剩下那 1 条误拒（「RAG多模态数据处理」0.583）
+    #   经查是**精排对『只有小节标题』的证据打分偏低**，不是召回缺口（该块稠密命中、RRF 第 3、
+    #   精排第 2）—— 见 README §四 第 74 条。
+    #   复现：python -m ekbs.tools.eval_switch_sweep（输出含负例分布）
+    # 2026-11-08 用户下调至 0.60：放行 PPT 短标题类证据（如「化粪池月度检查」top≈0.642）。
+    # ⚠️ 会重新暴露校准里那条负例漏放风险（max 0.608）；接受误答率换误拒率。
+    min_score: 0.65
+    # 多子问（P2）配额：每子问保底块数 / 多子问最终 keep 上限
+    per_question_min: 1
+    keep_cap: 15
+  parent_expand: true
+  # 正文父下挂的 table：parent_only=只送父（默认，避免父+表叶叙事重复）；
+  # leaf_only=只送表叶；both=旧行为（父+表叶都留）。超限表分段不受影响。
+  prose_table_mode: parent_only
+  # 稠密 + 稀疏仅 RRF 融合（2026-12-04 下线 alpha/wrrf 分数融合）；阈值与负例校准见上文 min_score。
+  # **仅电子表格**（xlsx/xls/xlsm）：~384 token 行组 + 每块绑表头（非一行一叶）；
+  # 月份宽表 melt 成 tidy 观测再打包。Word/PDF/PPT 忽略此开关，走同样行组口径但不熔。
+  table_row_chunks: false
+  month_series_infer_year_from_filename: false
+  table_leaf_policy: auto
+  table_leaf_sample_max: 64
+  table_leaf_sample_min_rows: 200
+  # 分块口径（2026-11-16）：表格 800 扁平窗；Word/PDF 父子(子500/父2048)；PPT 按页
+  # —— 分流见 parser.use_fixed_chunk_windows（仅 xlsx/xls/xlsm 吃 fixed）
+  table_observations_enabled: false
+  structured_answer_enabled: false
+  fixed_chunk_tokens: 800  # 仅电子表格；Word/PDF/PPT 忽略此键
+  code_interpreter:
+    enabled: false
+    timeout_s: 3.0
+    max_rows: 500
+  # 确定性 Doc2Query：假设问句进 FTS（口语召回）；不写 FAISS、不调 LLM
+  doc2query_enabled: true
+  doc2query_max: 4
+  # MultiQuery：稀疏侧并行问句数（1=只用改写后的主查询，不再拿同义问法多路 BM25）
+  multi_query: 1
+  # 稠密侧多查询数（1=关）。与 deploy 对齐：多变体会串行多打 embed，拖墙钟
+  dense_multi_query: 1
+  # figure 多模态旁路：默认关。图片只作文字分片附件（parent 绑定），不进向量召回。
+  figure_multimodal: false
+  # 多意图拆分（P0）：一次问多个问题时拆成子问，每子问独立召回 + 配额精排
+  # rules=确定性规则（离线可测）；llm 在 batch 1 暂按 rules 兜底（待接线）
+  intent_split:
+    enabled: true
+    strategy: rules
+    max_questions: 5
+  # 查询改写（00 §2.1）；策略：off | heuristic | llm（生产固定 llm）
+  # llm：判官判定寒暄/求助 → 单轮润色 / 多轮改写（含自包含）→ 扩写角度。
+  # 失败/校验拒绝时原文进检索（校验拒绝可回退启发式合并）。
+  # model：改写与扩写共用；expand_*：快速模型写 2 个角度，关键词和向量共用。
+  query_rewrite:
+    strategy: llm
+    # 入口改写与钉钉寒暄直答都用 qwen-flash。查资料的问题仍走检索后再生成。
+    model: qwen-flash
+    expand_model: qwen-flash
+    expand_timeout_s: 8
+    expand_max_tokens: 96
+  cache:
+    backend: memory+sqlite
+    l1_size: 2000
+    query_embedding_ttl: 86400
+    retrieve_ttl: 1800
+    answer_ttl: 3600
+
+# ---------- 云端模型 ----------
+models:
+  embed:
+    provider: dashscope
+    # 选型：2026-09-27 由你从候选清单中选定（00 D2 原选 text-embedding-v4）。
+    # 理由：115ms（最快）、0.000125 元/千 token（v4 的 1/4 价）、1024 维（与本地 bge-m3
+    # 迁移路径兼容）、RPM 24000（v4 仅 1800）、上下文 128K。
+    model: qwen3.7-text-embedding-flash
+    dim: 1024
+    # 官方《通用文本向量同步接口》：输入字符串列表时**最大行数 20**、单行最大 128,000 token
+    # （v4/v3 是 10 行 / 8,192 token）。2026-10-03 实测 API 当前容忍到 25 条，但**以文档为准**，
+    # 且**运行时不顶满**：这里取 16（官方上限的 80%）留余量。
+    # 维度只支持 1024/768/512/256；传别的**不报错**、静默按 1024 返回 → 已加配置校验兜住。
+    batch_size: 16
+    # 查询/文档**不对称编码**（DashScope text_type）：查询发 query、入库发 document。
+    # 实测该参数生效（document 与默认向量余弦 0.916），但**开启会改变全部 chunk 向量**：
+    # 必须全量重灌；指纹会自动带上 `+asym`，避免新旧向量混用（C3 禁止混用向量）。
+    # 采用前应先用金标题集 A/B（Hit@5 / MRR）证明有效，再全量重建。
+    asymmetry: true      # 2026-10-03 开启测试：查询 query / 入库 document
+    timeout_s: 30
+    max_retries: 3
+  multimodal_embed:
+    # 课程 17 同款；无 OpenAI 兼容端点，走 DashScope MultiModalEmbedding
+    provider: dashscope
+    model: tongyi-embedding-vision-plus
+    dim: 1152
+    timeout_s: 60
+  llm:
+    provider: dashscope
+    base_url: https://dashscope.aliyuncs.com
+    model: qwen-flash
+    temperature: 0.1
+    top_p: 0.8
+    # 不靠砍输出上限控墙钟；切题由提示词约束。上限仅防极端跑飞。
+    max_tokens: 8192
+    # 输入上限：qwen-flash 窗口 1M；取 20 万，给输出/本地计数偏差留余量。
+    max_input_tokens: 200000
+    timeout_s: 120
+    max_retries: 2
+    fallback:
+      provider: ""
+      model: ""
+  vision:
+    provider: dashscope
+    # 图片描述用的视觉模型（`06` §4.11）。**会计费、会把图片发到云端**，
+    # 所以默认不启用：这里显式配了 model 才生效（`parse.figure_caption` 再决定要不要跑）。
+    # 2026-10-21 起账号里 qwen-vl-plus 返回 model_not_found，图注全部落空，图片块只剩「图N」。
+    # 当前已开通的是 qwen3-vl-plus（2026-10-22 探活：能读出图表数字）。
+    # max_tokens 要盖住「抄录图中文字」：300 会把一页幻灯片截断，检索只剩开头。
+    model: qwen3-vl-plus
+    temperature: 0.1
+    top_p: 0.8
+    max_tokens: 1024
+    timeout_s: 60
+    max_retries: 2
+
+# ---------- 解析 ----------
+parse:
+  engine: mineru
+  max_file_mb: 500
+  timeout_s: 1800
+  worker_concurrency: 1
+  keep_tmp_days: 7
+  # 图片不做识别/题注：只提取落盘并绑定到标题下文字；回源不依赖 caption。
+  figure_caption: false
+  # 未缓存图的视觉调用并发（与 MinerU 串行无关；限流靠云端 RPM）
+  figure_caption_concurrency: 8
+
+# ---------- 权限 ----------
+permission:
+  default_level: 2
+  l4_enabled: true             # 2026-10-09 用户确认（测试期）：全部闸门打开
+  l3_ingest_enabled: true      # 2026-10-09 用户确认（测试期）：L3 允许入库
+  policy_cache_ttl: 300
+  # 合规闸（00 §7）：云端嵌入 = 全量语料出网。书面确认前保持 false，仅允许合成语料。
+  corpus_egress_ack: true      # 部署前功能测试（2026-09-29 用户确认）
+  corpus_egress_ack_ticket: "2026-09-29 用户确认：正式路径功能测试，语料可出网；2026-10-09 用户确认：测试期全部闸门打开（合规书暂缓）"
+  # dept_code → 钉钉部门 ID 列表 的映射。见 docs/spec/10 的 O6-1 / K1：
+  # 权威方案未定义该映射存在哪里，本骨架先由配置承载（不新增 Schema）。
+  # ⚠️ 必须放在**配置**里而不是进程内存里：入库（worker）、路由（api）是两个进程，
+  #    内存态映射会让同一部门在不同进程里解析出不同的分片名（实测踩过：kb_hr_L2 vs kb_102_L2）。
+  #    O6-1 定稿后应迁到权威位置，并同步方案文档。
+  dept_code_map:
+    hr: ["102"]
+    finance: ["103"]
+
+# ---------- 钉钉（凭据走 ~/.ekbs/secrets.env；robot_code 优先读 DINGTALK_ROBOT_CODE）----------
+dingtalk:
+  stream_enabled: true     # 联调：拉起 Stream；缺凭据时 adapter 会记 disconnected，不装死
+  per_user_session: true
+  rate_limit_per_user_per_min: 20
+  max_reply_chars: 3500
+  reconnect_backoff_seconds: [3, 5, 10, 20, 30]
+  heartbeat_ping_seconds: 60
+  ack_timeout_seconds: 10
+  robot_code: ""           # 留空则用 secrets 的 DINGTALK_ROBOT_CODE / CLIENT_ID
+  # 引用深链基址（管理台）；空=纯文本引用。也可用 EKBS_CITATION_H5_BASE 覆盖。
+  # 必须是手机钉钉能直接打开、且已进开放平台「可信域名」的 https 地址（不要用 Tailscale/局域网 IP）。
+  citation_h5_base: ""
+  openapi:
+    base_url: "https://api.dingtalk.com"
+    legacy_base_url: "https://oapi.dingtalk.com"
+    connect_timeout: 3.0
+    read_timeout: 5.0
+    max_retries: 2
+    token_cache_key: "ekbs:dt:app_token:{app_key}"
+    token_refresh_ahead_seconds: 300
+  # 排版调试：true → 强制 sampleText 竖排 + 落盘 var/log/dingtalk_reply_debug/*.json
+  reply_format_debug: false
+  format_mode: markdown             # plain|markdown；reply_format_debug 开启时等同 plain
+  card:
+    ai_template_id: ""              # 先空：走普通文本回复；有模板后再填
+    citation_template_id: ""
+    streaming_enabled: false        # 无模板时关流式卡片；配齐 ai_template_id 后改 true
+    live_qa_stream: true            # 与 streaming_enabled 同时生效
+    streaming_chunk_chars: 24
+    streaming_min_interval_ms: 300
+    streaming_max_duration_seconds: 120
+    thinking_text: "正在检索企业知识库…"
+  # 无 AI 卡片时先发「正在检索…」；成功路径不 batchRecall（撤回会跳会话），提示会留在会话里。
+  # 配齐 streaming 卡片后进度改走卡片同面刷新，可再关此项。
+  qa_status_ping: true
+  # 答案末尾附「全链路耗时」；对客关闭，联调在 dev 或 Playground
+  show_pipeline_timings: false
+
+adapter:
+  host: 127.0.0.1
+  port: 8100
+  graceful_shutdown_seconds: 30
+  api_base: "http://127.0.0.1:8000"
+  qa_stream_timeout_seconds: 180
+  request_timeout_seconds: 30
+  # 首次会话的自我介绍（每个用户只发一次：首次私聊 / 首次在群被 @ 都算）；置空 = 关闭
+  self_intro: |-
+    你好，我是企业知识库助手。
+    你可以直接问制度、合同、表格里的具体条款；也可以发送「帮助」
+
+session:
+  context_max_turns: 10
+  context_ttl_seconds: 604800
+  group_share_context: false
+
+# ---------- 问答通道（取数自动路由）----------
+qa:
+  # 统一策略：auto 一律 prose（与管理台默认一致）；取数模式只由显式 mode=numeric 触发。
+  # 避免同一个问题在钉钉/管理台因为意图分类不同而回答形态不一致。
+  auto_numeric: false
+  # 发布后自动 LLM 生成 + rerank 验证代表问句（tier-3）；免复核的电子表格也依赖此开关
+  auto_doc_recommend: true
+
+# ---------- 上传行为（05 §6.5）----------
+upload:
+  chunk_size_mb: 8
+  concurrent: 3
+  max_retry: 3
+
+limits:
+  global_qps: 20
+  per_user_qps: 2
+  per_conversation_qps: 3
+  max_question_chars: 2000
+  max_file_size_mb: 100
+  # 每个钉钉用户私有库的总容量（已入库且未删除的文件字节相加）
+  personal_storage_mb: 500
+  file_ext_whitelist: [pdf, docx, pptx, ppt, xlsx, xls, txt, md, html, png, jpg, jpeg]
+
+security:
+  allowed_file_mime:
+    - application/pdf
+    - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+    - application/vnd.openxmlformats-officedocument.presentationml.presentation
+    - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    - text/plain
+    - text/markdown
+    - image/png
+    - image/jpeg
+  sensitive_words_path: "config/sensitive_words.txt"   # 开发（生产 /opt/ekbs/etc/sensitive_words.txt）
+  content_security_enabled: true
+  # ---- 管理台账号登录（见 ekbs/local_auth.py）----
+  # 远程口令登录仅允许 Tailscale 直连；转发请求与局域网来源不匹配此白名单。
+  local_login_enabled: true          # 关掉后 /auth/local-login 直接 404
+  local_login_allow_remote: true
+  local_login_remote_cidrs: ["100.64.0.0/10"]
+  local_login_max_failures: 5        # 连续失败次数上限
+  local_login_lock_minutes: 15       # 达到上限后的锁定时长
+
+# 生成后置「资料充分性」核验（默认关闭；只对 rerank 边界分调用）
+# 选型见公开基准评测报告 §6.5：显式模型 deepseek-flash + reasoning_effort=high，
+# 密钥从环境变量 DEEPSEEK_API_KEY 读（secrets.env），不写进本文件。
+answer_verify:
+  enabled: false
+  provider: deepseek
+  base_url: https://api.deepseek.com/v1
+  model: deepseek-flash
+  key_env: DEEPSEEK_API_KEY
+  reasoning_effort: high
+  max_tokens: 4000
+  timeout_seconds: 180
+  max_retries: 3
+  min_score: 0.65
+  max_score: 0.85
+  max_contexts: 5
+  max_context_chars: 900
+  fail_open: true
+
+# 分段索引（方案 B）开关：默认 single = 现有单文件行为；灰度时改 segmented。
+# P0 只落盘格式与迁移工具，检索路径暂不切换（P1 再接活跃段/跨段归并）。
+index:
+  layout: segmented
+  writer: worker
+  segment:
+    batch_max_vectors: 12000
+    personal_max_vectors: 1
+    idle_flush_seconds: 5
+    compaction_max_segments: 8
+    compaction_personal_min_segments: 4
